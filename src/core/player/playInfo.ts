@@ -89,7 +89,8 @@ const setPlayerMusicInfo = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem
   if (musicInfo) {
     setMusicInfo('progress' in musicInfo ? {
       id: musicInfo.id,
-      pic: musicInfo.metadata.musicInfo.meta.picUrl,
+      // 中文注释：新歌没有外链封面时必须清除上一首图片，等待本地内嵌封面读取完成。
+      pic: musicInfo.metadata.musicInfo.meta.picUrl ?? null,
       name: musicInfo.metadata.musicInfo.name,
       singer: musicInfo.metadata.musicInfo.singer,
       album: musicInfo.metadata.musicInfo.meta.albumName ?? '',
@@ -100,7 +101,8 @@ const setPlayerMusicInfo = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem
       rawlrc: null,
     } : {
       id: musicInfo.id,
-      pic: musicInfo.meta.picUrl,
+      // 中文注释：缺少封面地址时显式置空，不能让状态更新跳过并沿用旧歌封面。
+      pic: musicInfo.meta.picUrl ?? null,
       name: musicInfo.name,
       singer: musicInfo.singer,
       album: musicInfo.meta.albumName ?? '',

@@ -207,3 +207,27 @@ test('点击播放后立即暂停，迟到的轨道核对不会覆盖暂停指�
   assert.equal(h.native.state, 'Paused')
   assert.equal(h.calls.some(call => call.name === 'play'), false)
 })
+
+test('切到没有外链封面的 WebDAV 歌曲后，不保留上一首封面', async() => {
+  const h = await createPlaybackHarness()
+  // 中文注释：模拟 A 已展示内嵌封面，而 B 需要从文件读取封面且最终没有可用图片。
+  h.state.musicInfo.pic = 'file:///A-embedded-cover.jpg'
+  await h.core.playNext()
+  await h.advance()
+  assert.equal(h.state.musicInfo.pic, null)
+})
+
+test('WebDAV 下一首封面仍在读取时立即清除旧封面，读取完成后显示新封面', async() => {
+  const h = await createPlaybackHarness()
+  const embeddedCover = deferred()
+  h.state.musicInfo.pic = 'file:///A-embedded-cover.jpg'
+  h.mocks.get('@/utils/localMediaMetadata').readPic = () => embeddedCover.promise
+
+  await h.core.playNext()
+  await h.advance()
+  assert.equal(h.state.musicInfo.pic, null, '等待 B 的内嵌图片时不能继续展示 A 的封面')
+
+  embeddedCover.resolve('/B-embedded-cover.jpg')
+  await h.advance()
+  assert.equal(h.state.musicInfo.pic, 'file:///B-embedded-cover.jpg')
+})
