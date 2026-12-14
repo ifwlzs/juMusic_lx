@@ -846,6 +846,35 @@ def test_build_year_report_contract_uses_play_count_for_season_favorite():
     assert p12['payload']['favorite_track']['play_count'] == 8
 
 
+def test_contract_resolves_missing_artists_only_by_unambiguous_track_id():
+    module = load_module()
+
+    def play(track_id, artist, count=1, **extra):
+        return {
+            'track_id': track_id, 'track_title': '同名歌曲', 'artist_display': artist,
+            'played_at': '2026-03-05 20:00:00', 'year': 2026, 'play_count': count, **extra,
+        }
+
+    history = [play('library-id', ' 未知歌手 ', 10), play('library-id', '曲库歌手'),
+               play('history-id', '', 3), play('history-id', '历史歌手'),
+               play('ambiguous-id', '', 2), play('ambiguous-id', '歌手 A'),
+               play('ambiguous-id', '歌手 B'), play(None, ''), play('fallback-id', '未知歌手', artist_fallback='原始歌手'),
+               play('known-id', '明确歌手')]
+    library = [play('library-id', '曲库歌手'), play('known-id', '其他歌手')]
+    resolved = module._resolve_playback_artists(history, library)
+    assert [row.get('artist_display') for row in resolved] == [
+        '曲库歌手', '曲库歌手', '历史歌手', '历史歌手', '未知歌手', '歌手 A', '歌手 B',
+        '未知歌手', '原始歌手', '明确歌手',
+    ]
+    assert history[0]['artist_display'] == ' 未知歌手 '
+
+    contract = module.build_year_report_contract({'year': 2026, 'play_history': history, 'library_tracks': library})
+    pages = {page['page_id']: page['payload'] for page in contract['pages']}
+    assert pages['P12']['favorite_track']['artist_display'] == '曲库歌手'
+    assert pages['P16']['top_artist']['artist_display'] == '曲库歌手'
+    assert pages['P16']['top_artist']['play_total'] == 11
+
+
 def test_build_year_report_contract_limits_p30_to_recent_ten_year_winners():
     module = load_module()
 

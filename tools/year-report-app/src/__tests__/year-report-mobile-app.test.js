@@ -1347,17 +1347,27 @@ describe('Enhanced detail pages', () => {
     expect(wrapper.text()).toContain('其余精确色值（已计入上方树图）')
   })
 
-  it('P18 改成 GitHub 风格热力图，带月份与周几坐标', () => {
+  it('P18 显示完整自然年的热力图，忽略跨年补位', () => {
+    const page = sampleContract.pages.find((page) => page.page_id === 'P18')
     const wrapper = mount(P18CalendarHeatmapPage, {
       props: {
-        page: sampleContract.pages.find((page) => page.page_id === 'P18'),
+        page: { ...page, year: 2024, payload: { ...page.payload, heatmap_columns: [
+          { cells: [
+            { date: '2023-12-31', in_year: false, play_total: 10, intensity: 4 },
+            { date: '2024-01-01', in_year: true, play_total: 4, intensity: 2 },
+          ] },
+        ] } },
       },
     })
 
     expect(wrapper.find('.calendar-heatmap').exists()).toBe(true)
     expect(wrapper.findAll('.calendar-weekday-label')).toHaveLength(7)
-    expect(wrapper.findAll('.calendar-month-label').length).toBeGreaterThan(0)
-    expect(wrapper.findAll('.calendar-heatmap-cell').length).toBeGreaterThan(0)
+    expect(wrapper.findAll('.calendar-month-label').map((label) => label.text())).toEqual(
+      Array.from({ length: 12 }, (_, i) => `${i + 1}月`),
+    )
+    expect(wrapper.findAll('.calendar-heatmap-cell')).toHaveLength(366)
+    expect(wrapper.get('[title="2024-01-01 · 4 次"]').classes()).toContain('calendar-heatmap-cell--2')
+    expect(wrapper.find('[title^="2023-"]').exists()).toBe(false)
   })
 
   it('P19 把最爱时段拆成更细颗粒度，并补出 Top 小时排行', () => {
@@ -1405,15 +1415,19 @@ describe('Enhanced detail pages', () => {
   })
 
   it('P16 年度最爱歌手需要保留 12 个月位点，不能只渲染有值月份', () => {
+    const page = sampleContract.pages.find((page) => page.page_id === 'P16')
     const wrapper = mount(P16ArtistHeroPage, {
       props: {
-        page: sampleContract.pages.find((page) => page.page_id === 'P16'),
+        page: { ...page, payload: { top_artist: { ...page.payload.top_artist,
+          monthly_distribution: [{ month: 3, play_total: 20 }],
+        } } },
       },
     })
 
     expect(wrapper.findAll('.month-bar-item')).toHaveLength(12)
     expect(wrapper.find('.month-bar-list--year-grid').exists()).toBe(true)
     expect(wrapper.text()).toContain('12月')
+    expect(wrapper.findAll('.month-bar-value').map((item) => item.text()).slice(0, 3)).toEqual(['0', '0', '20'])
   })
 
   it('P19 最爱时段升级成多卡片概览 + 高峰小时榜的青年化布局', () => {
@@ -1503,10 +1517,9 @@ describe('Enhanced detail pages', () => {
       },
     }))
 
-    expect(wrappers[0].text()).toContain('播放 15 次')
-    expect(wrappers[1].text()).toContain('播放 12 次')
-    expect(wrappers[2].text()).toContain('播放 11 次')
-    expect(wrappers[3].text()).toContain('播放 13 次')
+    expect(wrappers.map((wrapper) => wrapper.get('.season-stats dd').text())).toEqual([
+      '15 次', '12 次', '11 次', '13 次',
+    ])
   })
 
   it('P22 反复聆听页会按 repeat index 渲染循环强度榜单', () => {
@@ -1674,9 +1687,10 @@ describe('Enhanced detail pages', () => {
 
     expect(wrapper.find('.metric-grid--three').exists()).toBe(true)
     expect(wrapper.findAll('.metric-card')).toHaveLength(3)
-    expect(wrapper.findAll('.library-mini-table__row')).toHaveLength(2)
+    expect(wrapper.findAll('.library-growth-month')).toHaveLength(12)
     expect(wrapper.text()).toContain('新增歌曲')
-    expect(wrapper.text()).toContain('3 月')
+    expect(wrapper.text()).toContain('3月')
+    expect(wrapper.findAll('.library-growth-month')[11].text()).toContain('0 首')
   })
 
   it('L03 歌曲库结构分析页会渲染语种分布与中文曲风榜', () => {

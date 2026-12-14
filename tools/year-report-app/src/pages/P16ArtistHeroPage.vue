@@ -46,13 +46,12 @@ const props = defineProps({
 
 const visibleMonths = computed(() => {
   const months = props.page.payload.top_artist?.monthly_distribution || []
-  const maxValue = Math.max(...months.map((item) => Number(item.play_total || 0)), 1)
-  return months
-    .map((item) => ({
-      ...item,
-      width: Number(item.play_total || 0) > 0
-        ? Math.max(10, Math.round((Number(item.play_total || 0) / maxValue) * 100))
-        : 0,
-    }))
+  const totals = new Map(months.map((item) => [Number(item.month), Number(item.play_total) || 0]))
+  const maxValue = Math.max(1, ...totals.values())
+  return Array.from({ length: 12 }, (_, index) => {
+    const month = index + 1
+    const playTotal = totals.get(month) ?? 0
+    return { month, play_total: playTotal, width: playTotal / maxValue * 100 }
+  })
 })
 </script>

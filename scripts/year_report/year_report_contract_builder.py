@@ -190,9 +190,44 @@ class _BuilderContext(dict):
     """轻量 context 容器，便于在多个页面构建函数之间共享缓存。"""
 
 
+def _resolve_playback_artists(
+    play_history: list[dict[str, Any]], library_tracks: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """仅用同一 track_id 的无歧义元数据补全歌手，不按歌名猜测。"""
+    def track_id(row):
+        value = row.get('track_id')
+        return value.strip() if isinstance(value, str) else value
+
+    def artist(row):
+        return _row_artist_value(row) or _row_artist_value({'artist_display': row.get('artist_fallback')})
+
+    artists_by_id = defaultdict(set)
+    for rows in (library_tracks, play_history):
+        for row in rows:
+            key, name = track_id(row), artist(row)
+            if key is not None and key != '' and name:
+                artists_by_id[key].add(name)
+
+    resolved = []
+    for row in play_history:
+        name = artist(row)
+        candidates = artists_by_id.get(track_id(row), ())
+        if not name and len(candidates) == 1:
+            name = next(iter(candidates))
+        name = name or '未知歌手'
+        resolved.append(row if row.get('artist_display') == name else {**row, 'artist_display': name})
+    return resolved
+
+
 def build_year_report_contract(raw_report: dict[str, Any] | None = None) -> dict[str, Any]:
     """把原始年报输入编排成前端可直接消费的移动端 contract。"""
     normalized_report = raw_report or {}
+    normalized_report = {
+        **normalized_report,
+        'play_history': _resolve_playback_artists(
+            normalized_report.get('play_history') or [], normalized_report.get('library_tracks') or [],
+        ),
+    }
     year = _resolve_year(normalized_report)
     base_module = _load_base_report_builder()
     analytics_report = base_module.build_year_report(normalized_report)
@@ -1215,8 +1250,10 @@ def _row_track_key(row: dict[str, Any]) -> str | None:
 def _row_artist_value(row: dict[str, Any]) -> str | None:
     """统一解析歌手展示名。"""
     artist_display = row.get('artist_display')
-    if isinstance(artist_display, str) and artist_display.strip():
-        return artist_display.strip()
+    if isinstance(artist_display, str):
+        value = artist_display.strip()
+        if value and value.casefold() not in {'未知歌手', 'unknown artist', '<unknown>'}:
+            return value
     return None
 
 
@@ -2119,10 +2156,11 @@ def _query_play_history_rows(cursor, year: int) -> list[dict[str, Any]]:
           source_device_name,
           source_playback_method,
           night_sort_minute,
-          COALESCE(NULLIF(song_file_name, ''), NULLIF(aggregate_song_id, ''), NULLIF(source_item_id, ''), NULLIF(title_snapshot, '')) AS track_id,
+          COALESCE(NULLIF(song_file_name, ''), NULLIF(aggregate_song_id, ''), NULLIF(source_item_id, '')) AS track_id,
           song_file_name,
           COALESCE(NULLIF(title_snapshot, ''), NULLIF(song_title, ''), NULLIF(song_file_name, '')) AS track_title,
-          COALESCE(NULLIF(artist_snapshot, ''), NULLIF(song_artist, '')) AS artist_display,
+          artist_snapshot AS artist_display,
+          song_artist AS artist_fallback,
           COALESCE(NULLIF(album_snapshot, ''), NULLIF(song_album, '')) AS album_display,
           CAST(COALESCE(listened_sec, 0) AS int) AS listened_sec,
           CONVERT(varchar(19), DATEADD(hour, 8, DATEADD(second, CONVERT(bigint, started_at) / 1000, CAST('1970-01-01T00:00:00' AS datetime2))), 120) AS played_at,
@@ -2143,6 +2181,7 @@ def _query_play_history_rows(cursor, year: int) -> list[dict[str, Any]]:
             'track_id': row.get('song_file_name') or row.get('track_id'),
             'track_title': row.get('track_title') or '未知歌曲',
             'artist_display': row.get('artist_display') or '未知歌手',
+            'artist_fallback': row.get('artist_fallback'),
             'album_display': row.get('album_display') or '未知专辑',
             'play_count': 1,
             'active_days': 1,
