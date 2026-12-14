@@ -861,7 +861,7 @@ def test_contract_resolves_missing_artists_only_by_unambiguous_track_id():
                play('ambiguous-id', '歌手 B'), play(None, ''), play('fallback-id', '未知歌手', artist_fallback='原始歌手'),
                play('known-id', '明确歌手')]
     library = [play('library-id', '曲库歌手'), play('known-id', '其他歌手')]
-    resolved = module._resolve_playback_artists(history, library)
+    resolved = module._resolve_playback_metadata(history, library)
     assert [row.get('artist_display') for row in resolved] == [
         '曲库歌手', '曲库歌手', '历史歌手', '历史歌手', '未知歌手', '歌手 A', '歌手 B',
         '未知歌手', '原始歌手', '明确歌手',
@@ -873,6 +873,60 @@ def test_contract_resolves_missing_artists_only_by_unambiguous_track_id():
     assert pages['P12']['favorite_track']['artist_display'] == '曲库歌手'
     assert pages['P16']['top_artist']['artist_display'] == '曲库歌手'
     assert pages['P16']['top_artist']['play_total'] == 11
+
+
+def test_contract_reconciles_album_and_artist_and_excludes_missing_albums():
+    module = load_module()
+    def play(track_id, album, time='20:00:00', **extra):
+        return dict(track_id=track_id, track_title='同名', artist_display='未知歌手',
+                    album_display=album, year=2026, played_at='2026-04-01 '+time,
+                    active_days=1) | extra
+
+    history = [play(' SONG.mp3', '未知专辑'), play('song.mp3', '', '21:00:00'),
+               play('snapshot', '真实快照', album_fallback='其他专辑'),
+               play('fallback', 'Not Known', album_fallback='原始专辑'),
+               play('conflict', '未知专辑', play_count=100), play('none', '未知专辑', play_count=100),
+               play('song.mp3', '旧快照专辑', artist_display='旧快照歌手')]
+    library = [play('song.mp3', '正式专辑', artist_display='正式歌手'),
+               play('conflict', '版本一'), play('conflict', '版本二')]
+    resolved = module._resolve_playback_metadata(history, library)
+    assert [r['album_display'] for r in resolved] == [
+        '正式专辑', '正式专辑', '真实快照', '原始专辑', '未知专辑', '未知专辑', '旧快照专辑',
+    ]
+    assert [r['artist_display'] for r in resolved[:2]] == ['正式歌手', '正式歌手']
+    assert resolved[0]['track_id'] == ' SONG.mp3'
+    pages = {p['page_id']: p['payload'] for p in module.build_year_report_contract({
+        'year': 2026, 'play_history': history, 'library_tracks': library,
+    })['pages']}
+    assert pages['P23']['top_album']['album_display'] == '正式专辑'
+    assert pages['P23']['top_album']['active_days'] == 1
+    assert [a['album_display'] for a in pages['P24']['album_ranking']] == ['正式专辑', '原始专辑', '旧快照专辑', '真实快照']
+
+
+def test_missing_metadata_is_not_counted_in_coverage_or_as_an_artist():
+    module = load_module()
+    report = module.build_year_report_contract({
+        'year': 2026,
+        'play_history': [dict(track_id='a', year=2026, played_at='2026-04-01 20:00:00',
+                              artist_display='未知歌手', album_display='未知专辑')],
+        'library_tracks': [dict(track_id='a', artist_display='未知歌手', album_display='未知专辑')],
+    })
+    pages = {p['page_id']: p['payload'] for p in report['pages']}
+    assert pages['P31']['coverage']['artist_ratio'] == 0
+    assert pages['P31']['coverage']['album_ratio'] == 0
+    assert pages['P27']['artist_ranking'] == []
+
+
+def test_verified_corrections_fill_only_missing_metadata_by_track_id():
+    module = load_module()
+    history = [
+        dict(track_id='a.mp3', track_title='media_library_webdav_123', album_display='真实专辑'),
+        dict(track_id='b.mp3', track_title='同名'),
+    ]
+    corrections = [dict(track_id='a.mp3', track_title='同名', artist_display='文件署名', album_display='不覆盖')]
+    a, b = module._resolve_playback_metadata(history, [], corrections)
+    assert (a['track_title'], a['artist_display'], a['album_display']) == ('同名', '文件署名', '真实专辑')
+    assert b['artist_display'] == '未知歌手'
 
 
 def test_build_year_report_contract_limits_p30_to_recent_ten_year_winners():

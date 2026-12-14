@@ -1655,7 +1655,7 @@ def _history_track_key(row: dict[str, Any]) -> str | None:
 def _history_artist_value(row: dict[str, Any]) -> str | None:
     """统一解析播放记录里的歌手展示名。"""
     artist_display = row.get('artist_display')
-    if isinstance(artist_display, str) and artist_display.strip():
+    if _is_valid_artist_name(artist_display):
         return artist_display.strip()
     return None
 
@@ -2039,6 +2039,12 @@ def _aggregate_late_night_tracks(rows: list[dict[str, Any]]) -> list[dict[str, A
     ]
 
 
+def _is_valid_artist_name(value: Any) -> bool:
+    return isinstance(value, str) and bool(value.strip()) and value.strip().casefold() not in {
+        'unknown', 'unknown artist', '<unknown>', 'not known', '未知', '未知歌手', '未识别',
+    }
+
+
 def _is_valid_album_name(album_display: Any) -> bool:
     """过滤未知专辑、散曲类专辑与空值，避免它们进入年度专辑主榜。"""
     if not _has_value(album_display):
@@ -2046,7 +2052,11 @@ def _is_valid_album_name(album_display: Any) -> bool:
     normalized = str(album_display).strip().lower()
     invalid_values = {
         'unknown',
+        'unknown album',
+        '<unknown>',
+        'not known',
         '未知',
+        '未知专辑',
         '未识别',
         'other',
         'single',
@@ -2072,6 +2082,7 @@ def _aggregate_album_ranking(play_history: list[dict[str, Any]], year: int) -> l
             'play_total': 0,
             'track_ids': set(),
             'active_days': 0,
+            'play_dates': set(),
             'listened_sec': 0,
             'cover_path': row.get('cover_path'),
             'top_track_title': row.get('track_title') or '未知歌曲',
@@ -2082,7 +2093,11 @@ def _aggregate_album_ranking(play_history: list[dict[str, Any]], year: int) -> l
         track_key = str(row.get('track_id') or row.get('track_title') or '').strip()
         if track_key:
             bucket['track_ids'].add(track_key)
-        bucket['active_days'] += int(row.get('active_days') or 0)
+        play_date = _resolve_play_date_key(row)
+        if play_date:
+            bucket['play_dates'].add(play_date)
+        else:
+            bucket['active_days'] += int(row.get('active_days') or 0)
         bucket['listened_sec'] += int(row.get('listened_sec') or 0)
         if play_total > bucket['top_track_play_total']:
             bucket['top_track_play_total'] = play_total
@@ -2097,7 +2112,7 @@ def _aggregate_album_ranking(play_history: list[dict[str, Any]], year: int) -> l
             'artist_display': item['artist_display'],
             'play_total': item['play_total'],
             'track_total': len(item['track_ids']),
-            'active_days': item['active_days'],
+            'active_days': len(item['play_dates']) if item['play_dates'] else min(item['active_days'], item['play_total'], 366),
             'listened_sec': item['listened_sec'],
             'representative_track_title': item['top_track_title'],
             'cover_path': item['cover_path'],
@@ -2141,8 +2156,8 @@ def _calculate_library_coverage(
             for row in library_tracks
             if _has_value(resolved_primary_genres.get(row.get('track_id')) or row.get('primary_genre'))
         ),
-        'album_ratio': sum(1 for row in library_tracks if _has_value(row.get('album_display'))),
-        'artist_ratio': sum(1 for row in library_tracks if _has_value(row.get('artist_display'))),
+        'album_ratio': sum(1 for row in library_tracks if _is_valid_album_name(row.get('album_display'))),
+        'artist_ratio': sum(1 for row in library_tracks if _is_valid_artist_name(row.get('artist_display'))),
         'duration_ratio': sum(1 for row in library_tracks if row.get('duration_sec') is not None),
         'credit_ratio': sum(1 for row in library_tracks if _has_value(row.get('composer')) or _has_value(row.get('lyricist'))),
     }
@@ -2279,12 +2294,12 @@ def _calculate_library_metrics(library_tracks: list[dict[str, Any]], year: int) 
         return dict(EMPTY_LIBRARY_METRICS)
 
     track_total = len(library_tracks)
-    artist_values = {str(row.get('artist_display')).strip() for row in library_tracks if _has_value(row.get('artist_display'))}
-    album_values = {str(row.get('album_display')).strip() for row in library_tracks if _has_value(row.get('album_display'))}
+    artist_values = {row['artist_display'].strip() for row in library_tracks if _is_valid_artist_name(row.get('artist_display'))}
+    album_values = {str(row.get('album_display')).strip() for row in library_tracks if _is_valid_album_name(row.get('album_display'))}
     duration_total_sec = sum(int(row.get('duration_sec') or 0) for row in library_tracks)
     new_tracks = [row for row in library_tracks if row.get('first_added_year') == year]
-    new_artists = {str(row.get('artist_display')).strip() for row in new_tracks if _has_value(row.get('artist_display'))}
-    new_albums = {str(row.get('album_display')).strip() for row in new_tracks if _has_value(row.get('album_display'))}
+    new_artists = {row['artist_display'].strip() for row in new_tracks if _is_valid_artist_name(row.get('artist_display'))}
+    new_albums = {str(row.get('album_display')).strip() for row in new_tracks if _is_valid_album_name(row.get('album_display'))}
     return {
         'track_total': track_total,
         'artist_total': len(artist_values),
@@ -2298,8 +2313,8 @@ def _calculate_library_metrics(library_tracks: list[dict[str, Any]], year: int) 
 
 def _build_growth_metrics(new_tracks: list[dict[str, Any]]) -> dict[str, int]:
     """统计本年度新增歌曲、歌手、专辑数量。"""
-    artist_values = {str(row.get('artist_display')).strip() for row in new_tracks if _has_value(row.get('artist_display'))}
-    album_values = {str(row.get('album_display')).strip() for row in new_tracks if _has_value(row.get('album_display'))}
+    artist_values = {row['artist_display'].strip() for row in new_tracks if _is_valid_artist_name(row.get('artist_display'))}
+    album_values = {str(row.get('album_display')).strip() for row in new_tracks if _is_valid_album_name(row.get('album_display'))}
     return {
         'new_track_total': len(new_tracks),
         'new_artist_total': len(artist_values),
@@ -2322,9 +2337,9 @@ def _build_monthly_growth(new_tracks: list[dict[str, Any]]) -> list[dict[str, in
             'album_values': set(),
         })
         bucket['track_total'] += 1
-        if _has_value(row.get('artist_display')):
+        if _is_valid_artist_name(row.get('artist_display')):
             bucket['artist_values'].add(str(row.get('artist_display')).strip())
-        if _has_value(row.get('album_display')):
+        if _is_valid_album_name(row.get('album_display')):
             bucket['album_values'].add(str(row.get('album_display')).strip())
 
     return [
@@ -2401,7 +2416,7 @@ def _build_library_artist_ranking(library_tracks: list[dict[str, Any]]) -> list[
             'rank': 0,
             'artist_display': artist_display,
             'track_total': len(rows),
-            'album_total': len({str(row.get('album_display')).strip() for row in rows if _has_value(row.get('album_display'))}),
+            'album_total': len({str(row.get('album_display')).strip() for row in rows if _is_valid_album_name(row.get('album_display'))}),
             'top_track_title': next((row.get('track_title') for row in rows if _has_value(row.get('track_title'))), '未知歌曲'),
         })
 
@@ -2426,7 +2441,7 @@ def _build_new_artist_ranking(library_tracks: list[dict[str, Any]], year: int) -
             'rank': 0,
             'artist_display': artist_display,
             'new_track_total': len(rows),
-            'new_album_total': len({str(row.get('album_display')).strip() for row in rows if _has_value(row.get('album_display'))}),
+            'new_album_total': len({str(row.get('album_display')).strip() for row in rows if _is_valid_album_name(row.get('album_display'))}),
             'highlight_tag': '年度重点新增' if len(rows) >= 2 else None,
         })
 
@@ -2442,7 +2457,7 @@ def _build_new_artist_ranking(library_tracks: list[dict[str, Any]], year: int) -
 
 def _split_artist_display_values(raw_artist_display: Any) -> list[str]:
     """按安全分隔符拆歌手展示名，避免把协作串名误当成单个歌手。"""
-    if not _has_value(raw_artist_display):
+    if not _is_valid_artist_name(raw_artist_display):
         return []
 
     # 当前只处理用户已明确确认的协作分隔符，先解决 `浅影阿;汐音社` 这类稳定场景。
@@ -2451,7 +2466,7 @@ def _split_artist_display_values(raw_artist_display: Any) -> list[str]:
     result: list[str] = []
     seen: set[str] = set()
     for part in parts:
-        if not part or part in seen:
+        if not _is_valid_artist_name(part) or part in seen:
             continue
         seen.add(part)
         result.append(part)

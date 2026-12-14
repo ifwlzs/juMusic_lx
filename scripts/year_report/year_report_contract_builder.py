@@ -13,6 +13,7 @@ from typing import Any
 import importlib.util
 import math
 import re
+import unicodedata
 from urllib.parse import unquote, urlparse
 
 
@@ -190,32 +191,65 @@ class _BuilderContext(dict):
     """轻量 context 容器，便于在多个页面构建函数之间共享缓存。"""
 
 
-def _resolve_playback_artists(
+def _resolve_playback_metadata(
     play_history: list[dict[str, Any]], library_tracks: list[dict[str, Any]],
+    corrections: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """仅用同一 track_id 的无歧义元数据补全歌手，不按歌名猜测。"""
+    """用同一歌曲的无歧义元数据补全标题、歌手和专辑，不按歌名猜测。"""
+    fields = {'title': 'track_title', 'artist': 'artist_display', 'album': 'album_display'}
+    placeholders = {'title': '未知歌曲', 'artist': '未知歌手', 'album': '未知专辑'}
+    common_missing = {'unknown', 'not known', '<unknown>', '未知', '未识别'}
+    missing_labels = {
+        field: common_missing | {placeholders[field], f'unknown {field}'} for field in fields
+    }
+
     def track_id(row):
         value = row.get('track_id')
-        return value.strip() if isinstance(value, str) else value
+        return unicodedata.normalize('NFC', value.strip()).casefold() if isinstance(value, str) else value
 
-    def artist(row):
-        return _row_artist_value(row) or _row_artist_value({'artist_display': row.get('artist_fallback')})
+    def metadata(row, field):
+        for column in (fields[field], f'{field}_fallback'):
+            value = row.get(column)
+            if not isinstance(value, str):
+                continue
+            value = value.strip()
+            if field == 'title' and re.fullmatch(r'media_library_\w+_\d+(?:_\w+)?', value):
+                continue
+            if value and value.casefold() not in missing_labels[field]:
+                return value
+        return None
 
-    artists_by_id = defaultdict(set)
-    for rows in (library_tracks, play_history):
+    def index_metadata(rows):
+        by_id = {field: defaultdict(set) for field in fields}
         for row in rows:
-            key, name = track_id(row), artist(row)
-            if key is not None and key != '' and name:
-                artists_by_id[key].add(name)
+            key = track_id(row)
+            if key is None or key == '':
+                continue
+            for field in fields:
+                name = metadata(row, field)
+                if name:
+                    by_id[field][key].add(name)
+        return by_id
+
+    library_by_id = index_metadata(library_tracks)
+    corrections_by_id = index_metadata(corrections or [])
+    history_by_id = index_metadata(play_history)
 
     resolved = []
     for row in play_history:
-        name = artist(row)
-        candidates = artists_by_id.get(track_id(row), ())
-        if not name and len(candidates) == 1:
-            name = next(iter(candidates))
-        name = name or '未知歌手'
-        resolved.append(row if row.get('artist_display') == name else {**row, 'artist_display': name})
+        key = track_id(row)
+        changes = {}
+        for field in fields:
+            name = metadata(row, field)
+            candidates = (library_by_id[field].get(key) or corrections_by_id[field].get(key)
+                          or history_by_id[field].get(key, ()))
+            if not name and len(candidates) == 1:
+                name = next(iter(candidates))
+            display = fields[field]
+            name = name or placeholders[field]
+            if row.get(display) != name:
+                changes[display] = name
+        resolved.append({**row, **changes} if changes else row)
     return resolved
 
 
@@ -224,8 +258,9 @@ def build_year_report_contract(raw_report: dict[str, Any] | None = None) -> dict
     normalized_report = raw_report or {}
     normalized_report = {
         **normalized_report,
-        'play_history': _resolve_playback_artists(
+        'play_history': _resolve_playback_metadata(
             normalized_report.get('play_history') or [], normalized_report.get('library_tracks') or [],
+            normalized_report.get('metadata_corrections'),
         ),
     }
     year = _resolve_year(normalized_report)
@@ -2161,7 +2196,8 @@ def _query_play_history_rows(cursor, year: int) -> list[dict[str, Any]]:
           COALESCE(NULLIF(title_snapshot, ''), NULLIF(song_title, ''), NULLIF(song_file_name, '')) AS track_title,
           artist_snapshot AS artist_display,
           song_artist AS artist_fallback,
-          COALESCE(NULLIF(album_snapshot, ''), NULLIF(song_album, '')) AS album_display,
+          album_snapshot AS album_display,
+          song_album AS album_fallback,
           CAST(COALESCE(listened_sec, 0) AS int) AS listened_sec,
           CONVERT(varchar(19), DATEADD(hour, 8, DATEADD(second, CONVERT(bigint, started_at) / 1000, CAST('1970-01-01T00:00:00' AS datetime2))), 120) AS played_at,
           CONVERT(varchar(5), DATEADD(hour, 8, DATEADD(second, CONVERT(bigint, started_at) / 1000, CAST('1970-01-01T00:00:00' AS datetime2))), 108) AS latest_time
@@ -2183,6 +2219,7 @@ def _query_play_history_rows(cursor, year: int) -> list[dict[str, Any]]:
             'artist_display': row.get('artist_display') or '未知歌手',
             'artist_fallback': row.get('artist_fallback'),
             'album_display': row.get('album_display') or '未知专辑',
+            'album_fallback': row.get('album_fallback'),
             'play_count': 1,
             'active_days': 1,
             'listened_sec': int(row.get('listened_sec') or 0),
@@ -2305,6 +2342,7 @@ def parse_args(argv: list[str] | None = None):
     parser = argparse.ArgumentParser(description='Build year-report mobile contract from raw JSON or ODS database')
     parser.add_argument('--year', type=int, required=True)
     parser.add_argument('--input-json', default=None, help='原始 raw_report JSON 路径')
+    parser.add_argument('--metadata-corrections', type=Path, help='本地已核实的歌曲元数据补录 JSON')
     parser.add_argument('--db-url', default=None, help='mssql+pymssql://user:pass@host:1433/db_name')
     parser.add_argument('--output', required=True, help='导出的 contract JSON 路径')
     return parser.parse_args(argv)
@@ -2319,6 +2357,14 @@ def main(argv: list[str] | None = None) -> dict[str, Any]:
         raw_report = _load_raw_report_from_db(args.year, args.db_url)
 
     raw_report['year'] = args.year
+    if args.metadata_corrections:
+        corrections = json.loads(args.metadata_corrections.read_text(encoding='utf-8-sig'))
+        if not isinstance(corrections, list) or any(
+            not isinstance(row, dict) or not isinstance(row.get('track_id'), str) or not row['track_id'].strip()
+            for row in corrections
+        ):
+            raise ValueError('元数据补录 JSON 必须是包含非空 track_id 的对象数组')
+        raw_report['metadata_corrections'] = corrections
     contract = build_year_report_contract(raw_report)
     output_path = Path(args.output)
     output_path.parent.mkdir(parents=True, exist_ok=True)

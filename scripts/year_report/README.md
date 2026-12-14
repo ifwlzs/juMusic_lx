@@ -11,3 +11,15 @@ python .\scripts\year_report\year_report_contract_builder.py --year 2026 --outpu
 ```
 
 首次导入需要建表权限，也可由管理员执行 `sql/ods_jumusic_concert.sql`。导入账号需要对演出表有读取、插入和更新权限，年报账号需要读取权限。
+
+## 歌曲元数据补录
+
+年报优先使用播放记录中的有效标签。缺失时，按同一 `track_id` 查曲库、已核实的本地补录，再查同一首歌的其他播放记录；同一来源存在冲突时不猜测。未标注专辑的播放不会参加专辑排名。
+
+需要补录时，在被 Git 忽略的 `tmp/year-report/metadata-corrections.json` 中写入对象数组，例如：
+
+```json
+[{"track_id":"example.mp3","track_title":"示例歌曲","artist_display":"示例歌手","album_display":"示例专辑"}]
+```
+
+仅填写已核实的字段。`track_id` 使用现有播放记录里的文件名或来源条目 ID，不填歌名。生成报告时加 `--metadata-corrections .\tmp\year-report\metadata-corrections.json`；不会改数据库或音频文件。
