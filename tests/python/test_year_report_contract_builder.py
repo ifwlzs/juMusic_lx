@@ -996,3 +996,26 @@ def test_concert_page_sorts_and_counts_only_attended_cities():
     assert module.build_concert_page(2024, rows)['payload'] == {
         'events': [], 'attended_count': 0, 'attended_city_count': 0,
     }
+
+
+def test_db_title_ignores_snapshot_placeholder_before_filename():
+    module = load_module()
+
+    class Cursor:
+        def execute(self, sql, params):
+            assert 'title_snapshot AS track_title' in sql
+            assert 'song_title AS title_fallback' in sql
+            assert params == (2026,)
+
+        def fetchall(self):
+            return [
+                {'ods_id': 30, 'report_year': 2026, 'song_file_name': 'file.mp3',
+                 'track_title': 'media_library_webdav_123_abc', 'title_fallback': '核实标题'},
+                {'ods_id': 31, 'report_year': 2026, 'song_file_name': 'other.mp3'},
+            ]
+
+    rows = module._query_play_history_rows(Cursor(), 2026)
+    assert rows[0]['ods_id'] == 30
+    resolved = module._resolve_playback_metadata(rows, [])
+    assert resolved[0]['track_title'] == '核实标题'
+    assert resolved[1]['track_title'] == 'other.mp3'

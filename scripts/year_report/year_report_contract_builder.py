@@ -191,42 +191,52 @@ class _BuilderContext(dict):
     """轻量 context 容器，便于在多个页面构建函数之间共享缓存。"""
 
 
+PLAYBACK_METADATA_FIELDS = {'title': 'track_title', 'artist': 'artist_display', 'album': 'album_display'}
+_METADATA_PLACEHOLDERS = {'title': '未知歌曲', 'artist': '未知歌手', 'album': '未知专辑'}
+_METADATA_MISSING_LABELS = {
+    field: {'unknown', 'not known', '<unknown>', '未知', '未识别', placeholder, f'unknown {field}'}
+    for field, placeholder in _METADATA_PLACEHOLDERS.items()
+}
+
+
+def _metadata_track_key(row):
+    value = row.get('track_id')
+    return unicodedata.normalize('NFC', value.strip()).casefold() if isinstance(value, str) else value
+
+
+def _valid_metadata_value(value, field):
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if field == 'title' and re.fullmatch(r'media_library_\w+_\d+(?:_\w+)?', value, re.IGNORECASE):
+        return None
+    return value if value and value.casefold() not in _METADATA_MISSING_LABELS[field] else None
+
+
+def _playback_metadata_value(row, field):
+    return (_valid_metadata_value(row.get(PLAYBACK_METADATA_FIELDS[field]), field)
+            or _valid_metadata_value(row.get(f'{field}_fallback'), field))
+
+
 def _resolve_playback_metadata(
     play_history: list[dict[str, Any]], library_tracks: list[dict[str, Any]],
-    corrections: list[dict[str, Any]] | None = None,
+    corrections: list[dict[str, Any]] | None = None, *, for_storage: bool = False,
 ) -> list[dict[str, Any]]:
-    """用同一歌曲的无歧义元数据补全标题、歌手和专辑，不按歌名猜测。"""
-    fields = {'title': 'track_title', 'artist': 'artist_display', 'album': 'album_display'}
-    placeholders = {'title': '未知歌曲', 'artist': '未知歌手', 'album': '未知专辑'}
-    common_missing = {'unknown', 'not known', '<unknown>', '未知', '未识别'}
-    missing_labels = {
-        field: common_missing | {placeholders[field], f'unknown {field}'} for field in fields
-    }
-
-    def track_id(row):
-        value = row.get('track_id')
-        return unicodedata.normalize('NFC', value.strip()).casefold() if isinstance(value, str) else value
-
-    def metadata(row, field):
-        for column in (fields[field], f'{field}_fallback'):
-            value = row.get(column)
-            if not isinstance(value, str):
-                continue
-            value = value.strip()
-            if field == 'title' and re.fullmatch(r'media_library_\w+_\d+(?:_\w+)?', value):
-                continue
-            if value and value.casefold() not in missing_labels[field]:
-                return value
-        return None
+    """以同曲标识补标签；写库时拒绝曲库重名和跨来源冲突，且不使用展示兜底。"""
+    fields = PLAYBACK_METADATA_FIELDS
+    duplicate_library_keys = set()
+    if for_storage:
+        key_counts = Counter(_metadata_track_key(row) for row in library_tracks)
+        duplicate_library_keys = {key for key, count in key_counts.items() if count > 1}
 
     def index_metadata(rows):
         by_id = {field: defaultdict(set) for field in fields}
         for row in rows:
-            key = track_id(row)
+            key = _metadata_track_key(row)
             if key is None or key == '':
                 continue
             for field in fields:
-                name = metadata(row, field)
+                name = _playback_metadata_value(row, field)
                 if name:
                     by_id[field][key].add(name)
         return by_id
@@ -237,16 +247,25 @@ def _resolve_playback_metadata(
 
     resolved = []
     for row in play_history:
-        key = track_id(row)
+        key = _metadata_track_key(row)
         changes = {}
         for field in fields:
-            name = metadata(row, field)
-            candidates = (library_by_id[field].get(key) or corrections_by_id[field].get(key)
-                          or history_by_id[field].get(key, ()))
+            name = _playback_metadata_value(row, field)
+            library_values = library_by_id[field].get(key, set())
+            correction_values = corrections_by_id[field].get(key, set())
+            history_values = history_by_id[field].get(key, set())
+            if for_storage:
+                candidates = (library_values | correction_values | history_values
+                              if key not in duplicate_library_keys else set())
+            else:
+                candidates = library_values or correction_values or history_values
             if not name and len(candidates) == 1:
                 name = next(iter(candidates))
+            if not for_storage:
+                if not name and field == 'title':
+                    name = _valid_metadata_value(row.get('song_file_name'), field)
+                name = name or _METADATA_PLACEHOLDERS[field]
             display = fields[field]
-            name = name or placeholders[field]
             if row.get(display) != name:
                 changes[display] = name
         resolved.append({**row, **changes} if changes else row)
@@ -2180,6 +2199,7 @@ def _query_play_history_rows(cursor, year: int) -> list[dict[str, Any]]:
     cursor.execute(
         """
         SELECT
+          id AS ods_id,
           start_year AS report_year,
           start_month,
           start_weekday,
@@ -2193,7 +2213,8 @@ def _query_play_history_rows(cursor, year: int) -> list[dict[str, Any]]:
           night_sort_minute,
           COALESCE(NULLIF(song_file_name, ''), NULLIF(aggregate_song_id, ''), NULLIF(source_item_id, '')) AS track_id,
           song_file_name,
-          COALESCE(NULLIF(title_snapshot, ''), NULLIF(song_title, ''), NULLIF(song_file_name, '')) AS track_title,
+          title_snapshot AS track_title,
+          song_title AS title_fallback,
           artist_snapshot AS artist_display,
           song_artist AS artist_fallback,
           album_snapshot AS album_display,
@@ -2211,11 +2232,14 @@ def _query_play_history_rows(cursor, year: int) -> list[dict[str, Any]]:
     for row in cursor.fetchall():
         played_at = row.get('played_at')
         rows.append({
+            'ods_id': row.get('ods_id'),
             'year': int(row.get('report_year') or 0),
             'played_at': played_at,
             # 为了与曲库维表稳定对齐，这里统一使用 song_file_name 作为 track_id。
-            'track_id': row.get('song_file_name') or row.get('track_id'),
-            'track_title': row.get('track_title') or '未知歌曲',
+            'track_id': row.get('track_id'),
+            'song_file_name': row.get('song_file_name'),
+            'track_title': row.get('track_title'),
+            'title_fallback': row.get('title_fallback'),
             'artist_display': row.get('artist_display') or '未知歌手',
             'artist_fallback': row.get('artist_fallback'),
             'album_display': row.get('album_display') or '未知专辑',
@@ -2348,6 +2372,16 @@ def parse_args(argv: list[str] | None = None):
     return parser.parse_args(argv)
 
 
+def _load_metadata_corrections(path: Path) -> list[dict[str, Any]]:
+    corrections = json.loads(path.read_text(encoding='utf-8-sig'))
+    if not isinstance(corrections, list) or any(
+        not isinstance(row, dict) or not isinstance(row.get('track_id'), str) or not row['track_id'].strip()
+        for row in corrections
+    ):
+        raise ValueError('元数据补录 JSON 必须是包含非空 track_id 的对象数组')
+    return corrections
+
+
 def main(argv: list[str] | None = None) -> dict[str, Any]:
     """命令行入口：构建并写出移动端 contract。"""
     args = parse_args(argv)
@@ -2358,13 +2392,7 @@ def main(argv: list[str] | None = None) -> dict[str, Any]:
 
     raw_report['year'] = args.year
     if args.metadata_corrections:
-        corrections = json.loads(args.metadata_corrections.read_text(encoding='utf-8-sig'))
-        if not isinstance(corrections, list) or any(
-            not isinstance(row, dict) or not isinstance(row.get('track_id'), str) or not row['track_id'].strip()
-            for row in corrections
-        ):
-            raise ValueError('元数据补录 JSON 必须是包含非空 track_id 的对象数组')
-        raw_report['metadata_corrections'] = corrections
+        raw_report['metadata_corrections'] = _load_metadata_corrections(args.metadata_corrections)
     contract = build_year_report_contract(raw_report)
     output_path = Path(args.output)
     output_path.parent.mkdir(parents=True, exist_ok=True)

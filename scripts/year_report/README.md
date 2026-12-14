@@ -23,3 +23,15 @@ python .\scripts\year_report\year_report_contract_builder.py --year 2026 --outpu
 ```
 
 仅填写已核实的字段。`track_id` 使用现有播放记录里的文件名或来源条目 ID，不填歌名。生成报告时加 `--metadata-corrections .\tmp\year-report\metadata-corrections.json`；不会改数据库或音频文件。
+
+### 持久化到播放 ODS
+
+要让之后从数据库生成的年报不依赖本地补录文件，在导入曲库及播放记录后，先预览再应用：
+
+```powershell
+python .\scripts\year_report\backfill_playback_metadata.py --year 2026 --metadata-corrections .\tmp\year-report\metadata-corrections.json
+python .\scripts\year_report\backfill_playback_metadata.py --year 2026 --metadata-corrections .\tmp\year-report\metadata-corrections.json --apply
+python .\scripts\year_report\year_report_contract_builder.py --year 2026 --output .\tools\year-report-app\public\report-contract.json
+```
+
+没有本地补录文件时省略 `--metadata-corrections`。回填默认只预览；`--apply` 会先在被 Git 忽略的 `tmp/year-report/ods-playback-backup-*.json` 留存拟更新行的新旧值，然后在一个事务内回填目标年度 `dbo.ods_jumusic_play_history.song_title/song_artist/song_album` 中缺失且能核实的字段。原始播放快照、已有有效字段、曲库表和音频文件不变。不会按歌名猜测；曲库文件名重复或候选值跨来源冲突时不写入。上次已写入的字段无需再次补录；新导入的播放可以再次运行回填。账号需要读取曲库和播放表，以及更新播放表相应字段的权限。
