@@ -1,10 +1,10 @@
 <template>
-  <ReportPageShell :page="page">
+  <ReportPageShell :page="displayPage">
     <div class="hero-layout">
       <div class="hero-copy">
         <p class="hero-tag">Cover colors</p>
         <h2 class="hero-title">{{ page.title }}</h2>
-        <p class="hero-subtitle">相近的封面颜色归为一组，色块越大，包含的歌曲越多。</p>
+        <p class="hero-subtitle">相近的封面颜色归为一组，色块越大，歌曲越多。</p>
       </div>
 
       <div class="hero-fact-row">
@@ -20,7 +20,10 @@
           aria-label="年度封面主色矩形树图"
         ></div>
 
-        <p v-if="colorItems.length" class="cover-color-legend-caption">精确色值排行</p>
+        <p v-if="legendItems.length" class="cover-color-legend-caption">
+          {{ groupedItems.length ? '主要色调' : '封面主色' }}
+          <span v-if="groupedItems.length">{{ groupedItems.length }} 组 · 占比按歌曲数</span>
+        </p>
         <div class="cover-color-legend">
           <article
             v-for="item in legendItems"
@@ -67,27 +70,80 @@ const chartRef = ref(null)
 let chartInstance = null
 
 const colorItems = computed(() => props.page.payload.cover_color_summary?.top_colors || [])
-const treemapItems = computed(() => {
-  const exactColors = props.page.payload.cover_color_summary?.treemap_colors
-  if (!exactColors?.length) return colorItems.value
+const groupedItems = computed(() => groupNearColors(props.page.payload.cover_color_summary?.treemap_colors || []))
+const treemapItems = computed(() => groupedItems.value.length ? groupedItems.value : colorItems.value)
+const displayPage = computed(() => {
+  const dominant = groupedItems.value[0]
+  if (!dominant) return props.page
+  return {
+    ...props.page,
+    summary_text: `最常见的色调是${dominant.tone_label}，${dominant.track_count} 首，占 ${buildShareLabel(dominant)}。`,
+  }
+})
 
-  // 每个 RGB 通道分为四档，最多显示 64 个相近色组，保留全部歌曲权重。
-  const groups = new Map()
-  for (const { color_hex: color, track_count: count } of exactColors) {
-    if (!/^#[\da-f]{6}$/i.test(color) || !(count > 0)) continue
+function groupNearColors(exactColors) {
+  // 先按 RGB 色域分组，再把小于 1.5% 的碎色并入最接近的主色块。
+  const bins = new Map()
+  for (const item of exactColors) {
+    const color = item.color_hex
+    const count = Number(item.track_count)
+    if (!/^#[\da-f]{6}$/i.test(color) || !Number.isFinite(count) || count <= 0 || item.is_other_bucket) continue
     const rgb = [1, 3, 5].map((offset) => Number.parseInt(color.slice(offset, offset + 2), 16))
     const key = rgb.map((channel) => Math.floor(channel / 64)).join(',')
-    if (!groups.has(key)) groups.set(key, { track_count: 0, weighted: [0, 0, 0] })
-    const group = groups.get(key)
-    group.track_count += Number(count)
-    rgb.forEach((channel, index) => { group.weighted[index] += channel * count })
+    if (!bins.has(key)) bins.set(key, { track_count: 0, weighted: [0, 0, 0], representative: item })
+    const bin = bins.get(key)
+    bin.track_count += count
+    rgb.forEach((channel, index) => { bin.weighted[index] += channel * count })
+    if (count > Number(bin.representative.track_count)) bin.representative = item
   }
-  return [...groups.values()].map(({ track_count, weighted }) => ({
-    track_count,
-    color_hex: `#${weighted.map((channel) => Math.round(channel / track_count).toString(16).padStart(2, '0')).join('').toUpperCase()}`,
-  }))
-})
+
+  const ranked = [...bins.values()].sort((a, b) => b.track_count - a.track_count)
+  const total = ranked.reduce((sum, bin) => sum + bin.track_count, 0)
+  const primary = ranked.filter((bin, index) => index === 0 || bin.track_count / total >= 0.015)
+  const center = (bin) => bin.weighted.map((weight) => weight / bin.track_count)
+  const centers = primary.map(center)
+  for (const small of ranked.slice(primary.length)) {
+    const rgb = center(small)
+    const distance = (target) => target.reduce((sum, value, i) => sum + (value - rgb[i]) ** 2, 0)
+    const nearest = centers.reduce((best, target, i) => distance(target) < distance(centers[best]) ? i : best, 0)
+    const bin = primary[nearest]
+    bin.track_count += small.track_count
+    small.weighted.forEach((weight, i) => { bin.weighted[i] += weight })
+    if (Number(small.representative.track_count) > Number(bin.representative.track_count)) {
+      bin.representative = small.representative
+    }
+  }
+
+  return primary.sort((a, b) => b.track_count - a.track_count).map((bin) => {
+    const rgb = center(bin).map(Math.round)
+    return {
+      ...bin.representative,
+      track_count: bin.track_count,
+      share_ratio: bin.track_count / total,
+      color_hex: `#${rgb.map((channel) => channel.toString(16).padStart(2, '0')).join('').toUpperCase()}`,
+      tone_label: describeColorGroup(rgb),
+    }
+  })
+}
+
+function describeColorGroup([red, green, blue]) {
+  const max = Math.max(red, green, blue)
+  const min = Math.min(red, green, blue)
+  const lightness = (max + min) / 2
+  const range = max - min
+  if (lightness < 42) return '近黑'
+  if (range < 25) return lightness > 208 ? '灰白' : lightness >= 125 ? '浅灰' : '深灰'
+  if (red >= green && green >= blue && max - blue < 70) {
+    return lightness >= 165 ? '暖米色' : lightness >= 110 ? '棕褐' : '深棕'
+  }
+  const hue = ((max === red ? (green - blue) / range : max === green ? 2 + (blue - red) / range : 4 + (red - green) / range) * 60 + 360) % 360
+  const label = hue < 15 || hue >= 345 ? '红' : hue < 45 ? '橙' : hue < 70 ? '黄'
+    : hue < 155 ? '绿' : hue < 195 ? '青' : hue < 260 ? '蓝' : hue < 300 ? '紫' : '玫红'
+  return `${lightness < 90 ? '深' : lightness > 175 ? '浅' : ''}${label}`
+}
+
 const legendItems = computed(() => {
+  if (groupedItems.value.length) return groupedItems.value.slice(0, 4)
   const items = colorItems.value
   // 图例最多保留 5 条，但如果“其他颜色”被排在后面，也要强制带上，
   // 否则用户会误以为剩余颜色和聚合口径在页面里丢失了。
@@ -187,7 +243,7 @@ function renderChart() {
           borderColor: 'rgba(255, 255, 255, 0.84)',
           borderWidth: 1,
           gapWidth: 2,
-          borderRadius: 4,
+          borderRadius: 3,
         },
         colorMappingBy: 'index',
         data,
@@ -248,7 +304,10 @@ onBeforeUnmount(() => {
 }
 
 .cover-color-legend-caption {
-  margin: 6px 4px 2px;
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 8px 4px 2px;
   color: var(--report-text-muted);
   font-size: 12px;
 }

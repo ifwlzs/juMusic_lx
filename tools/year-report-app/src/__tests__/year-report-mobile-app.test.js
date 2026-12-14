@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import App from '../App.vue'
+import { __instances as chartInstances } from 'echarts'
 import { useReportData } from '../composables/useReportData.js'
 import P01HeroCoverPage from '../pages/P01HeroCoverPage.vue'
 import P08GenreRankingPage from '../pages/P08GenreRankingPage.vue'
@@ -1251,6 +1252,37 @@ describe('Enhanced detail pages', () => {
     expect(wrapper.find('[data-testid="p11-treemap-chart"]').exists()).toBe(true)
     expect(wrapper.text()).toContain('雾蓝')
     expect(wrapper.text()).toContain('40.4%')
+  })
+
+  it('P11 的树图、图例和总结共享色组，保留长尾歌曲的权重', async () => {
+    const color = (hex, track_count, title = '') => ({
+      color_hex: hex, track_count, representative_track_title: title,
+    })
+    const fixture = sampleContract.pages.find((page) => page.page_id === 'P11')
+    const wrapper = mount(P11CoverColorPage, {
+      props: { page: {
+        ...fixture,
+        summary_text: '当前最常出现的封面主色是 #FFFFFF。',
+        payload: { cover_color_summary: {
+          counted_track_total: 100,
+          treemap_total: 100,
+          top_colors: [color('#FFFFFF', 40), { track_count: 60, is_other_bucket: true }],
+          treemap_colors: [color('#000010', 30, '最常见封面'), color('#000018', 29),
+            color('#404018', 1), color('#FFFFFF', 40)],
+        } },
+      } },
+    })
+    await wrapper.vm.$nextTick()
+    const chart = chartInstances.at(-1).setOption.mock.calls.at(-1)[0].series[0]
+    expect(chart.type).toBe('treemap')
+    expect(chart.data.map(({ value }) => value)).toEqual([60, 40])
+    const legend = wrapper.findAll('.cover-color-legend-item')
+    expect(legend).toHaveLength(2)
+    expect(legend[0].text()).toContain('60.0%')
+    expect(legend[0].text()).toContain('最常见封面')
+    expect(wrapper.find('.page-summary').text()).toContain('60.0%')
+    expect(wrapper.text()).not.toContain('其他颜色')
+    expect(wrapper.text()).not.toContain('主色是 #FFFFFF')
   })
 
   it('P11 需要限制封面色块数量并裁切长文案，避免真实数据把整页挤爆', () => {

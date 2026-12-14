@@ -1921,9 +1921,9 @@ select {
 
 .report-page[data-page-id='P11'] .cover-color-treemap-chart,
 .report-page[data-page-id='P11'] .cover-color-treemap-chart--bounded {
-  height: 180px;
-  max-height: 180px;
-  border-radius: 20px;
+  height: 226px;
+  max-height: 226px;
+  border-radius: 14px;
 }
 
 .report-page[data-page-id='P11'] .cover-color-legend {
