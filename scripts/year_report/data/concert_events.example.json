@@ -1,0 +1,26 @@
+[
+  {
+    "event_key": "example-concert-01",
+    "event_datetime": "2026-03-14T18:30:00",
+    "event_name": "「星河回声」示例音乐会",
+    "city": "星港市",
+    "venue": "星港示例剧场",
+    "event_status": "attended"
+  },
+  {
+    "event_key": "example-concert-02",
+    "event_datetime": "2026-12-19T15:00:00",
+    "event_name": "「云岛旋律」示例音乐会",
+    "city": "云岛市",
+    "venue": "云岛示例音乐厅",
+    "event_status": "planned"
+  },
+  {
+    "event_key": "example-concert-03",
+    "event_datetime": "2026-12-20T19:00:00",
+    "event_name": "「月湾之声」示例音乐会",
+    "city": "月湾市",
+    "venue": "月湾示例剧场",
+    "event_status": "cancelled"
+  }
+]

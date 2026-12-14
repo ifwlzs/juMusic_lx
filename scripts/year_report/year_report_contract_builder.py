@@ -19,7 +19,7 @@ from urllib.parse import unquote, urlparse
 # 移动端当前先串起 P01-P20，再衔接专辑页、P31/L01 桥页与曲库专题双榜。
 MOBILE_PAGE_ORDER = [
     'P01', 'P02', 'P03', 'P04', 'P05', 'P06', 'P07', 'P08', 'P09', 'P10',
-    'P11', 'P12', 'P13', 'P14', 'P15', 'P16', 'P17', 'P18', 'P19', 'P20',
+    'P11', 'P12', 'P13', 'P14', 'P15', 'P33', 'P16', 'P17', 'P18', 'P19', 'P20',
     'P21', 'P22', 'P23', 'P24', 'P25', 'P26', 'P27', 'P28', 'P29', 'P30', 'P31', 'P32', 'L01', 'L02', 'L03', 'L04A', 'L04B',
 ]
 
@@ -41,6 +41,7 @@ PAGE_TEMPLATES = {
     'P13': 'season-favorite',
     'P14': 'season-favorite',
     'P15': 'season-favorite',
+    'P33': 'concert-timeline',
     'P16': 'artist-hero',
     'P17': 'week-rhythm',
     'P18': 'calendar-heatmap',
@@ -83,6 +84,7 @@ PAGE_SECTIONS = {
     'P13': '四季最爱',
     'P14': '四季最爱',
     'P15': '四季最爱',
+    'P33': '现场记忆',
     'P16': '歌手章节',
     'P17': '节奏习惯',
     'P18': '节奏习惯',
@@ -124,6 +126,7 @@ PAGE_TITLES = {
     'P13': '夏季最爱',
     'P14': '秋季最爱',
     'P15': '冬季最爱',
+    'P33': '年度现场回忆',
     'P16': '年度最爱歌手',
     'P17': '一周听歌心情',
     'P18': '年度听歌日历',
@@ -212,6 +215,7 @@ def build_year_report_contract(raw_report: dict[str, Any] | None = None) -> dict
         _build_season_page(context, 'P13', 'summer'),
         _build_season_page(context, 'P14', 'autumn'),
         _build_season_page(context, 'P15', 'winter'),
+        build_concert_page(year, normalized_report.get('concert_events') or []),
         _build_p16_page(context),
         _build_p17_page(context),
         _build_p18_page(context),
@@ -1057,6 +1061,27 @@ def _build_p32_page(context: _BuilderContext) -> dict[str, Any]:
     return _build_page_shell('P32', context['year'], summary_text, payload)
 
 
+def build_concert_page(year: int, rows: list[dict[str, Any]]) -> dict[str, Any]:
+    """Build the same concert page for ODS and local JSON inputs."""
+    events = []
+    for row in rows:
+        if row.get('event_status') not in ('attended', 'planned'):
+            continue
+        event_time = _parse_datetime(row.get('event_datetime'))
+        if event_time is None or event_time.year != year:
+            continue
+        events.append({**row, 'event_datetime': event_time.isoformat(sep=' ', timespec='minutes')})
+    events.sort(key=lambda row: (row['event_datetime'], row['event_key']))
+    attended = [row for row in events if row['event_status'] == 'attended']
+    cities = list(dict.fromkeys(row['city'] for row in attended))
+    summary = ' · '.join(cities) if cities else '等待下一场现场。'
+    return _build_page_shell('P33', year, summary, {
+        'events': events,
+        'attended_count': len(attended),
+        'attended_city_count': len(cities),
+    })
+
+
 def _build_page_shell(page_id: str, year: int, summary_text: str, payload: dict[str, Any]) -> dict[str, Any]:
     """统一补齐页面公共字段。"""
     return {
@@ -1763,6 +1788,7 @@ def _build_cover_color_summary_for_page(
     return {
         **base_summary,
         'treemap_total': treemap_total,
+        'treemap_colors': normalized_top_colors,
         'top_colors': top_colors,
     }
 
@@ -2033,7 +2059,7 @@ def _load_db_config(db_url: str | None = None) -> dict[str, Any]:
         'port': int(os.environ.get('JUMUSIC_DB_PORT', '1433')),
         'user': os.environ['JUMUSIC_DB_USER'],
         'password': os.environ['JUMUSIC_DB_PASSWORD'],
-        'database': os.environ['JUMUSIC_DB_DATABASE'],
+        'database': os.environ.get('JUMUSIC_DB_DATABASE') or os.environ['JUMUSIC_DB_NAME'],
     }
 
 
@@ -2056,6 +2082,7 @@ def _connect_db(db_config: dict[str, Any]):
 
 def _load_raw_report_from_db(year: int, db_url: str | None = None) -> dict[str, Any]:
     """从 ODS 表提取移动端 contract 所需的最小真实输入。"""
+    concert_sql = _load_base_report_builder().build_query_plan(year)['data_p33_concert_events']['sql']
     db_config = _load_db_config(db_url)
     conn = _connect_db(db_config)
     try:
@@ -2063,11 +2090,14 @@ def _load_raw_report_from_db(year: int, db_url: str | None = None) -> dict[str, 
         play_history = _query_play_history_rows(cursor, year)
         library_tracks = _query_library_track_rows(cursor)
         genre_matches = _extract_genre_matches_from_library_rows(library_tracks)
+        cursor.execute(concert_sql, (year,))
+        concert_events = cursor.fetchall()
         return {
             'year': year,
             'play_history': play_history,
             'library_tracks': library_tracks,
             'genre_matches': genre_matches,
+            'concert_events': concert_events,
         }
     finally:
         conn.close()
@@ -2244,9 +2274,6 @@ def parse_args(argv: list[str] | None = None):
 def main(argv: list[str] | None = None) -> dict[str, Any]:
     """命令行入口：构建并写出移动端 contract。"""
     args = parse_args(argv)
-    if not args.input_json and not args.db_url and not os.environ.get('JUMUSIC_DB_URL'):
-        raise ValueError('either --input-json or --db-url (or JUMUSIC_DB_URL env) is required')
-
     if args.input_json:
         raw_report = _load_raw_report_from_json(args.input_json)
     else:

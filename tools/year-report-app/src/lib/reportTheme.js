@@ -337,6 +337,15 @@ const PAGE_THEME_MAP = {
     surfaceGlow: 'rgba(141, 133, 242, 0.18)',
     surfaceGlowSecondary: 'rgba(229, 224, 255, 0.30)',
   },
+  P33: {
+    accent: '#A46194',
+    accentStrong: '#733663',
+    accentSoft: '#F4E2F0',
+    backgroundStart: '#FAEDF5',
+    backgroundEnd: '#FFF9F3',
+    surfaceGlow: 'rgba(164, 97, 148, 0.17)',
+    surfaceGlowSecondary: 'rgba(237, 176, 124, 0.25)',
+  },
   SYS_EXPORT: {
     accent: '#7D93F7',
     accentStrong: '#5B70D9',

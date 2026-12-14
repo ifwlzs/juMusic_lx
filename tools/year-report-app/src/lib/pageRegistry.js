@@ -32,6 +32,7 @@ import L03LibraryStructurePage from '@/pages/L03LibraryStructurePage.vue'
 import L04LibraryArtistRankingPage from '@/pages/L04LibraryArtistRankingPage.vue'
 import L04NewArtistRankingPage from '@/pages/L04NewArtistRankingPage.vue'
 import P32YearSummaryPage from '@/pages/P32YearSummaryPage.vue'
+import P33ConcertTimelinePage from '@/pages/P33ConcertTimelinePage.vue'
 import ExportPdfPage from '@/pages/ExportPdfPage.vue'
 import UnknownReportPage from '@/pages/UnknownReportPage.vue'
 
@@ -75,6 +76,7 @@ const PAGE_COMPONENT_MAP = {
   'L04A': L04LibraryArtistRankingPage,
   'L04B': L04NewArtistRankingPage,
   'P32': P32YearSummaryPage,
+  'P33': P33ConcertTimelinePage,
   'SYS_EXPORT': ExportPdfPage,
 }
 

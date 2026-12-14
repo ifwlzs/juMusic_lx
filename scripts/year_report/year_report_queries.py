@@ -49,6 +49,7 @@ SUPPORTED_DATASETS = (
     'data_p13_summer',
     'data_p14_autumn',
     'data_p15_winter',
+    'data_p33_concert_events',
     'data_p16_artist_of_year',
     'data_p17_weekly_pattern',
     'data_p18_calendar',
@@ -83,6 +84,7 @@ DATASET_SHAPES = {
     'data_p13_summer': 'one',
     'data_p14_autumn': 'one',
     'data_p15_winter': 'one',
+    'data_p33_concert_events': 'many',
     'data_p16_artist_of_year': 'many',
     'data_p17_weekly_pattern': 'many',
     'data_p18_calendar': 'many',
@@ -225,7 +227,27 @@ all_base AS (
 )
 """.strip()
 
+CONCERT_EVENTS_SQL = """
+DECLARE @year int = %s;
+-- Reports generated before the concert migration still have an empty timeline.
+IF OBJECT_ID(N'dbo.ods_jumusic_concert', N'U') IS NULL
+BEGIN
+  SELECT CAST(NULL AS nvarchar(100)) AS event_key WHERE 1 = 0;
+END
+ELSE
+BEGIN
+  SELECT e.event_key, CONVERT(varchar(16), e.event_datetime, 120) AS event_datetime,
+         e.event_name, e.city, e.venue, e.event_status
+  FROM dbo.ods_jumusic_concert AS e
+  WHERE e.event_datetime >= DATEFROMPARTS(@year, 1, 1)
+    AND e.event_datetime < DATEFROMPARTS(@year + 1, 1, 1)
+    AND e.event_status IN ('attended', 'planned')
+  ORDER BY e.event_datetime, e.event_key;
+END;
+""".strip()
+
 DATASET_SQL = {
+    'data_p33_concert_events': CONCERT_EVENTS_SQL,
     'data_p01_summary': f"""
 DECLARE @year int = %s;
 {COMMON_BASE_CTE}

@@ -82,3 +82,6 @@ __pycache__/
 tmp/
 # Codex / Superpowers 本地视觉伴侣与会话产物不入库。
 .superpowers/
+
+# Personal concert records used by the local year report
+/scripts/year_report/data/concert_events.json

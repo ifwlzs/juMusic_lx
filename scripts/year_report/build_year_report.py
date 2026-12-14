@@ -1234,6 +1234,7 @@ def build_report_from_dataset_payloads(year, dataset_payloads, generated_at=None
         'year': year,
         'generated_at': _coerce_generated_at(generated_at),
         'timezone': 'Asia/Shanghai',
+        'concert_events': dataset_payloads.get('data_p33_concert_events') or [],
         'pages': pages,
     }
 
@@ -1354,6 +1355,7 @@ def build_year_report(report_input: dict[str, Any] | None = None) -> dict[str, A
         page_map[page_id] = page
     return {
         'year': year,
+        'concert_events': normalized_input.get('concert_events') or [],
         'pages': pages,
     }
 
@@ -2689,7 +2691,7 @@ def main(argv=None):
     if args.input_json:
         input_payload = load_dataset_payloads_from_json(args.input_json)
         if isinstance(input_payload, dict) and 'pages' not in input_payload and any(
-            key in input_payload for key in ('play_history', 'library_tracks', 'genre_matches')
+            key in input_payload for key in ('play_history', 'library_tracks', 'genre_matches', 'concert_events')
         ):
             report = build_year_report(input_payload)
         else:

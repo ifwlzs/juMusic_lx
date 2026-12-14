@@ -1314,7 +1314,7 @@ describe('Enhanced detail pages', () => {
 
     expect(wrapper.findAll('.cover-color-legend-item')).toHaveLength(5)
     expect(wrapper.text()).toContain('其他颜色')
-    expect(wrapper.text()).toContain('未进入主展示色块的其余颜色')
+    expect(wrapper.text()).toContain('其余精确色值（已计入上方树图）')
   })
 
   it('P11 会给其他颜色聚合项显示解释文案，避免用户误以为占比口径出错', () => {
@@ -1344,7 +1344,7 @@ describe('Enhanced detail pages', () => {
 
     expect(wrapper.text()).toContain('其他颜色')
     expect(wrapper.text()).toContain('25.0%')
-    expect(wrapper.text()).toContain('未进入主展示色块的其余颜色')
+    expect(wrapper.text()).toContain('其余精确色值（已计入上方树图）')
   })
 
   it('P18 改成 GitHub 风格热力图，带月份与周几坐标', () => {

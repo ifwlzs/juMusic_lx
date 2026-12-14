@@ -34,6 +34,7 @@ def test_supported_datasets_cover_mvp_pages():
         'data_p13_summer',
         'data_p14_autumn',
         'data_p15_winter',
+        'data_p33_concert_events',
         'data_p16_artist_of_year',
         'data_p17_weekly_pattern',
         'data_p18_calendar',
@@ -49,6 +50,7 @@ def test_supported_datasets_cover_mvp_pages():
         'data_p29_artist_rank_detail',
         'data_p30_yearly_artist_rank',
         'data_p31_credits',
+        'data_p31_source_distribution',
     )
 
 

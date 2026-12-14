@@ -206,7 +206,7 @@ def test_build_year_report_contract_returns_meta_and_pages():
     # 当前移动端 contract 已串起 P01-P20，并把 P32 前移到 P31 后，再衔接曲库专题页。
     assert contract['meta']['page_order'] == [
         'P01', 'P02', 'P03', 'P04', 'P05', 'P06', 'P07', 'P08', 'P09', 'P10',
-        'P11', 'P12', 'P13', 'P14', 'P15', 'P16', 'P17', 'P18', 'P19', 'P20',
+        'P11', 'P12', 'P13', 'P14', 'P15', 'P33', 'P16', 'P17', 'P18', 'P19', 'P20',
         'P21', 'P22', 'P23', 'P24', 'P25', 'P26', 'P27', 'P28', 'P29', 'P30', 'P31', 'P32', 'L01', 'L02', 'L03', 'L04A', 'L04B',
     ]
     assert [page['page_id'] for page in contract['pages']] == contract['meta']['page_order']
@@ -889,3 +889,27 @@ def test_build_year_report_contract_limits_p30_to_recent_ten_year_winners():
     assert ranking[0]['artist_display'] == '冠军歌手 2016'
     assert ranking[-1]['artist_display'] == '冠军歌手 2025'
     assert all('ranking' not in item for item in ranking)
+
+
+def test_concert_page_sorts_and_counts_only_attended_cities():
+    module = load_module()
+
+    def event(key, when, city, status):
+        return dict(event_key=key, event_datetime=when, event_name=key,
+                    city=city, venue='Hall', event_status=status)
+
+    rows = [
+        event('planned', '2026-12-27T19:00:00', 'City B', 'planned'),
+        event('late', '2026-10-01 13:00', 'City A', 'attended'),
+        event('past', '2025-01-01 19:00', 'City B', 'attended'),
+        event('cancelled', '2026-07-01 12:00', 'City C', 'cancelled'),
+        event('early', '2026-01-10 19:00', 'City A', 'attended'),
+    ]
+    payload = module.build_concert_page(2026, rows)['payload']
+    assert [event['event_key'] for event in payload['events']] == ['early', 'late', 'planned']
+    assert payload['events'][-1]['event_datetime'] == '2026-12-27 19:00'
+    assert payload['attended_count'] == 2
+    assert payload['attended_city_count'] == 1
+    assert module.build_concert_page(2024, rows)['payload'] == {
+        'events': [], 'attended_count': 0, 'attended_city_count': 0,
+    }

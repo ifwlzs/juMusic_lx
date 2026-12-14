@@ -1081,7 +1081,7 @@ class FakeCursor:
                     f'placeholder dataset order mismatch: expected {expected_dataset_name}, got {dataset_name}'
                 )
             self._placeholder_index += 1
-        rows = self.dataset_rows[dataset_name]
+        rows = self.dataset_rows.get(dataset_name, [])
         if isinstance(rows, dict):
             rows = [rows]
         self._current_rows = rows
@@ -1126,7 +1126,8 @@ def test_collect_dataset_payloads_uses_query_module():
     assert payloads['data_lib_overview']['track_count'] == 1000
     assert payloads['data_lib_structure'][0]['row_type'] == 'format'
     assert payloads['data_p08_genres'][0]['genre'] == 'J-Pop'
-    assert len(cursor.executed) == 30
+    assert payloads['data_p33_concert_events'] == []
+    assert len(cursor.executed) == len(query_plan_for_test())
 
 
 def test_collect_dataset_payloads_feed_build_report_for_p05_and_p09_contract():
